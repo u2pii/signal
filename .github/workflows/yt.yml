@@ -1,0 +1,72 @@
+name: yt
+
+on:
+  workflow_dispatch:
+    inputs:
+      vid:
+        description: "YouTube 视频 ID（watch?v= 后面那串）；留空只测连通"
+        required: false
+        default: ""
+      lang:
+        description: "字幕语言优先级，逗号分隔"
+        required: false
+        default: "zh-Hans,zh,zh-CN,en"
+
+permissions:
+  contents: read
+
+jobs:
+  grab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 测连通
+        run: |
+          echo "--- youtube.com ---"
+          curl -sS -o /dev/null -w "HTTP %{http_code}  用时 %{time_total}s\n" \
+            --max-time 20 https://www.youtube.com/ || true
+          echo "--- pip 装字幕库 ---"
+          pip install --quiet youtube-transcript-api || echo "安装失败"
+
+      - name: 抓字幕
+        if: ${{ inputs.vid != '' }}
+        env:
+          VID: ${{ inputs.vid }}
+          LANGPREF: ${{ inputs.lang }}
+        run: |
+          python - "$VID" "$LANGPREF" <<'PY'
+          import sys
+          vid, langs = sys.argv[1], [x.strip() for x in sys.argv[2].split(",") if x.strip()]
+          try:
+              from youtube_transcript_api import YouTubeTranscriptApi
+          except Exception as e:
+              print("库导入失败:", e); sys.exit(0)
+
+          api = YouTubeTranscriptApi()
+          got = None
+          for lg in langs:
+              try:
+                  got = api.fetch(vid, languages=[lg])
+                  print("语言命中:", lg)
+                  break
+              except Exception as e:
+                  print("  %s 失败: %s" % (lg, str(e)[:90]))
+          if got is None:
+              try:
+                  tl = api.list(vid)
+                  print("可用字幕语言:", [(t.language_code, t.is_generated) for t in tl])
+                  first = list(tl)[0]
+                  got = api.fetch(vid, languages=[first.language_code])
+                  print("回落到:", first.language_code)
+              except Exception as e:
+                  print("完全取不到字幕:", str(e)[:200]); sys.exit(0)
+
+          chunks = [s.text for s in got]
+          text = " ".join(chunks)
+          print("=== 字幕长度 %d 字符，%d 段 ===" % (len(text), len(chunks)))
+          print(text)
+          PY
