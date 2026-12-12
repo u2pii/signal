@@ -379,6 +379,9 @@ html[data-t="light"] .mgbar.over{background:#fff7f8;border-color:#f3ccd3}
       <input id="m-stop" type="number" step="any" inputmode="decimal" oninput="onStopEdit()">
     </div>
     <div class="mmsg" id="m-msg"></div>
+    <div class="macts" style="margin-bottom:8px">
+      <button onclick="showTicket()" style="width:100%">📋 生成下单卡（照着抄）</button>
+    </div>
     <div class="macts">
       <button onclick="modalClose()">取消</button>
       <button class="p" onclick="modalSave()">确认</button>
@@ -628,6 +631,18 @@ html[data-t="light"] .mgbar.over{background:#fff7f8;border-color:#f3ccd3}
 <div class="modal" id="tdmodal">
   <div class="mbox" style="max-width:340px">
     <div id="td-body"></div>
+  </div>
+</div>
+
+<!-- 下单卡 -->
+<div class="modal" id="tkmodal">
+  <div class="mbox" style="max-width:340px">
+    <div class="mhead" id="tk-title">下单卡 · 照着抄</div>
+    <div id="tk-body"></div>
+    <div class="macts">
+      <button onclick="tkClose()">关闭</button>
+      <button class="p" onclick="tkCopy()">复制全部</button>
+    </div>
   </div>
 </div>
 
@@ -3985,6 +4000,106 @@ function altCapBlock(notional, price) {
           ? "这个价最多开 " + (maxQty >= 1 ? maxQty.toFixed(4) : maxQty.toFixed(6)) + " 个"
           : ""));
   return false;
+}
+
+/* ============ 下单卡：把「该点什么」算好摆出来 ============ */
+let TK_TEXT = "";
+
+function tkClose() { $("tkmodal").classList.remove("on"); }
+
+function showTicket() {
+  const e = parseFloat($("m-entry").value);
+  const s = parseFloat($("m-stop").value);
+  if (!isFinite(e) || !isFinite(s) || e <= 0 || s <= 0) {
+    alert("先填入场价和止损价，再生成下单卡");
+    return;
+  }
+  if (Math.abs(e - s) / e < 0.0005) {
+    alert("止损离入场不到 0.05%，一根针就能把你扫掉，先想清楚止损位");
+    return;
+  }
+
+  const dir = (_editing && _editing.dir) || "L";
+  const sym = (_editing && _editing.sym) || "";
+  const eq = Math.max(BASE_CAP + FLOAT_PNL, 1);
+  const riskPct = CFG.RISK || 0.02;
+  const risk = eq * riskPct;
+  const dist = Math.abs(e - s) / e;
+  const notional = risk / dist;
+  const LEV = 3;
+  const margin = notional / LEV;
+  const qty = notional / e;
+  const boomPct = 100 / LEV;
+  const boom = dir === "L" ? e * (1 - 1 / LEV) : e * (1 + 1 / LEV);
+
+  const warn = [];
+  if (notional > eq * 0.6) warn.push("名义 " + notional.toFixed(0) + "U 已超账户 60%");
+  if (riskPct > 0.0201) warn.push("单笔风险 " + (riskPct * 100).toFixed(1) + "% 偏高，建议 2%");
+
+  const dirTxt = dir === "L" ? "做多" : "做空";
+  const arrow = dir === "L" ? "跌破" : "涨破";
+  const dp = e >= 100 ? 1 : (e >= 1 ? 3 : 6);
+  const fx = function (x) { return x.toFixed(dp); };
+
+  function row(k, v, c) {
+    return '<div style="display:flex;justify-content:space-between;padding:7px 0;' +
+      'border-bottom:1px solid rgba(128,128,128,.18)">' +
+      '<span style="color:var(--dim);font-size:12px">' + k + '</span>' +
+      '<b style="font-size:14px;' + (c ? 'color:' + c : '') + '">' + v + '</b></div>';
+  }
+
+  let h = '<div style="font-size:13px;color:var(--dim);margin-bottom:4px">在交易所依次填这些</div>';
+  h += row("币种", sym, "var(--acc)");
+  h += row("方向", dirTxt, dir === "L" ? "var(--up)" : "var(--dn)");
+  h += row("委托方式", "限价");
+  h += row("数量", qty >= 1 ? qty.toFixed(4) : qty.toFixed(6));
+  h += row("名义价值", "$" + notional.toFixed(2));
+  h += row("杠杆", LEV + "x 以内");
+  h += row("保证金", "$" + margin.toFixed(2));
+  h += row("止损价", fx(s), "var(--dn3)");
+  h += row("这笔最多亏", "$" + risk.toFixed(2) + "（" + (riskPct * 100).toFixed(1) + "%）", "var(--amber2)");
+  h += row("爆仓价", fx(boom) + "（距离 " + boomPct.toFixed(0) + "%）");
+  h += '<div style="font-size:11.5px;color:var(--dim);margin-top:10px;line-height:1.7">' +
+    '价格' + arrow + ' <b>' + fx(s) + '</b> 就走，不要改。<br>' +
+    '名义 ' + notional.toFixed(0) + 'U 不代表你在赌 ' + notional.toFixed(0) +
+    'U，你最多只亏 ' + risk.toFixed(2) + 'U。</div>';
+  if (warn.length) {
+    h += '<div style="font-size:12px;color:var(--dn3);margin-top:8px">⚠️ ' +
+      warn.join("<br>⚠️ ") + '</div>';
+  }
+
+  TK_TEXT = sym + " " + dirTxt + "（下单卡）\n" +
+    "数量 " + (qty >= 1 ? qty.toFixed(4) : qty.toFixed(6)) + "\n" +
+    "名义 " + notional.toFixed(2) + " U\n" +
+    "杠杆 " + LEV + "x\n" +
+    "保证金 " + margin.toFixed(2) + " U\n" +
+    "入场 " + fx(e) + "\n" +
+    "止损 " + fx(s) + "\n" +
+    "最多亏 " + risk.toFixed(2) + " U（" + (riskPct * 100).toFixed(1) + "%）\n" +
+    "爆仓 " + fx(boom);
+
+  $("tk-title").textContent = sym + " · " + dirTxt + " · 下单卡";
+  $("tk-body").innerHTML = h;
+  $("tkmodal").classList.add("on");
+}
+
+function tkCopy() {
+  if (!TK_TEXT) return;
+  const done = function () { alert("已复制\n\n去交易所照着填，填完核对一遍数量和止损。"); };
+  const fallback = function () {
+    const ta = document.createElement("textarea");
+    ta.value = TK_TEXT;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); }
+    catch (err) { alert("复制失败，手动长按选中"); }
+    document.body.removeChild(ta);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(TK_TEXT).then(done).catch(fallback);
+  } else fallback();
 }
 
 function markAlt(sym, price, usd, qty, lev) {
