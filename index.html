@@ -2287,14 +2287,17 @@ let PAPER = null, PAPER_AT = 0, PAPER_LOADING = false;
 async function loadPaper(force) {
   const now = Date.now();
   if (!force && PAPER && now - PAPER_AT < 600000) return PAPER;
-  try {
-    const r = await fetch("paper_state.json?t=" + now);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const d = await r.json();
-    if (!d || !d.positions) throw new Error("格式不对");
-    PAPER = d; PAPER_AT = now;
-    return PAPER;
-  } catch (e) { return PAPER; }
+  async function one(url) {
+    try {
+      const r = await fetch(url + "?t=" + now);
+      if (!r.ok) return null;
+      return await r.json();
+    } catch (e) { return null; }
+  }
+  const a = await one("paper_state.json");
+  const b = await one("paper_aggr_state.json");
+  if (a || b) { PAPER = { main: a, aggr: b }; PAPER_AT = now; }
+  return PAPER;
 }
 
 async function renderPaper(force) {
@@ -2311,26 +2314,23 @@ async function renderPaper(force) {
   box.innerHTML = paperHTML();
 }
 
-function paperHTML() {
-  let h = '<h3>模拟仓 · 纸面交易</h3>';
-  if (!PAPER) {
-    return h + '<div class="empty"><b>还没有模拟仓数据</b>每天 08:35 自动更新一次。' +
-      '</div><div class="acts"><a onclick="renderPaper(true)">🔄 重新拉</a></div>';
-  }
-
-  const init = PAPER.init_equity || 0;
-  const cash = PAPER.cash || 0;
+function paperAccHTML(label, d, isAggr) {
+  if (!d) return '';
+  let h = '';
+  const init = d.init_equity || 0;
+  const cash = d.cash || 0;
   let unreal = 0;
-  (PAPER.positions || []).forEach(function (p) {
+  (d.positions || []).forEach(function (p) {
     const c = p.cur || p.entry || 0;
     unreal += (c - p.entry) * p.qty * (p.dir === "L" ? 1 : -1);
   });
   const eq = cash + unreal;
+  const retire = d.finished ? ' <span style="font-size:11px;color:var(--amber2)">已结束</span>' : '';
 
-  h += '<div class="acts" style="margin-bottom:10px"><a onclick="renderPaper(true)">🔄 刷新</a></div>';
-  h += '<div class="bigcard">' +
-    '<div class="bchead"><span>权益</span>' +
-    '<span style="font-size:11px;color:var(--dim)">' + (PAPER.updated || '') + '</span></div>' +
+  h += '<div class="bigcard" style="margin-bottom:10px;border-color:' +
+       (isAggr ? "var(--dnbd)" : "var(--upbd)") + '">' +
+    '<div class="bchead"><span>' + label + retire + '</span>' +
+    '<span style="font-size:11px;color:var(--dim)">' + (d.updated || '') + '</span></div>' +
     '<div style="font-size:28px;font-weight:800;color:var(--fg3);line-height:1.2">' +
     eq.toFixed(2) + ' <span style="font-size:14px;font-weight:600">U</span></div>' +
     '<div class="aline" style="font-size:12px;margin-top:8px">' +
@@ -2340,12 +2340,16 @@ function paperHTML() {
     '　浮动 <b style="color:' + (unreal >= 0 ? "var(--up)" : "var(--dn)") + '">' +
     (unreal >= 0 ? "+" : "") + unreal.toFixed(2) + 'U</b></div>' +
     '<div class="aline" style="font-size:11px;color:var(--dim);margin-top:6px">' +
-    'Donchian 20 日线 · 1.5 ATR 止损 · 3 ATR 移动 · 单笔 2% 风险 · 3x 杠杆<br>' +
+    (isAggr
+      ? 'Donchian 20 · 单笔 20% 风险 · 10x · 翻倍就停 / 腰斩出局<br>'
+      : 'Donchian 20 · 单笔 2% 风险 · 3x · 1.5 ATR 止损 · 3 ATR 移动<br>') +
     '纸面交易，不碰真钱。每天 08:35 自动更新。</div>' +
+    (d.finish_reason ? '<div class="aline" style="font-size:11.5px;color:var(--amber2);margin-top:5px">' +
+      d.finish_reason + '</div>' : '') +
     '</div>';
 
-  const pos = PAPER.positions || [];
-  h += '<h3>持仓（' + pos.length + '）</h3>';
+  const pos = d.positions || [];
+  h += '<h3>' + label + ' 持仓（' + pos.length + '）</h3>';
   if (!pos.length) {
     h += '<div class="empty">空仓中</div>';
   } else {
@@ -2366,15 +2370,14 @@ function paperHTML() {
         (pnlPct >= 0 ? "+" : "") + pnlPct.toFixed(2) + '%</b></div>' +
         '<div class="aline" style="font-size:12px">' +
         '止损 <b style="color:var(--dn3)">' + p.sl + '</b>　数量 <b>' + p.qty + '</b>　' +
-        '名义 <b>' + p.notional + 'U</b></div>' +
-        '<div class="aline" style="font-size:11px;color:var(--dim)">' +
-        '开仓 ' + (p.date || '') + '　风险 ' + (p.risk || '?') + 'U</div>' +
+        '名义 <b>' + p.notional + 'U</b> ｜ 风险 ' + (p.risk || '?') + 'U</div>' +
+        '<div class="aline" style="font-size:11px;color:var(--dim)">开仓 ' + (p.date || '') + '</div>' +
         '</div>';
     });
   }
 
-  const cl = (PAPER.closed || []).slice().reverse().slice(0, 30);
-  h += '<h3>已平（' + (PAPER.closed || []).length + '）</h3>';
+  const cl = (d.closed || []).slice().reverse().slice(0, 12);
+  h += '<h3>' + label + ' 已平（' + (d.closed || []).length + '）</h3>';
   if (!cl.length) {
     h += '<div class="empty">还没有已平记录</div>';
   } else {
@@ -2388,10 +2391,21 @@ function paperHTML() {
         ' <span style="font-size:11px;opacity:.75">' + (t.r >= 0 ? "+" : "") +
         Number(t.r).toFixed(2) + 'R</span></b></div>' +
         '<div class="aline" style="font-size:11.5px;color:var(--dim);margin-top:4px">' +
-        t.entry + ' → ' + t.exit + '　' + (t.reason || '') + '　' +
-        (t.open || '') + ' ~ ' + (t.close || '') + '</div></div>';
+        t.entry + ' → ' + t.exit + '　' + (t.reason || '') + '</div></div>';
     });
   }
+  return h;
+}
+
+function paperHTML() {
+  let h = '<h3>模拟仓 · 纸面交易</h3>';
+  if (!PAPER || (!PAPER.main && !PAPER.aggr)) {
+    return h + '<div class="empty"><b>还没有模拟仓数据</b>每天 08:35 自动更新一次。' +
+      '</div><div class="acts"><a onclick="renderPaper(true)">🔄 重新拉</a></div>';
+  }
+  h += '<div class="acts" style="margin-bottom:10px"><a onclick="renderPaper(true)">🔄 刷新</a></div>';
+  h += paperAccHTML("稳健 · 目标不限", PAPER.main, false);
+  h += paperAccHTML("激进 · 目标翻倍", PAPER.aggr, true);
   return h;
 }
 
