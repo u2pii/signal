@@ -140,6 +140,18 @@ def market(sym):
     return {"cur": cur, "atr": atr, "hh": hh, "ll": ll}
 
 
+def klines1h(sym, limit=600):
+    for base in SPOT:
+        try:
+            raw = get_json("%s/api/v3/klines?symbol=%sUSDT&interval=1h&limit=%d"
+                           % (base, sym, limit))
+            return [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]),
+                     "l": float(k[3]), "c": float(k[4])} for k in raw]
+        except Exception:
+            continue
+    raise RuntimeError("1h 行情取不到 " + sym)
+
+
 def run_profile(prof):
     path = os.path.join(BASE, prof["state"])
     fh = open(os.path.join(LOGDIR, "paper_%s_%s.log" % (prof["key"], datetime.now(BJ).strftime("%Y%m%d"))),
@@ -154,38 +166,53 @@ def run_profile(prof):
         fh.close()
         return st
 
-    # 更新持仓
+    # 更新持仓（用 1h K 线补查止损/反向，避免等到 4 小时那一下）
+    now_ms = int(time.time() * 1000)
     for p in list(st.get("positions", [])):
         try:
             m = market(p["sym"])
+            b1 = klines1h(p["sym"])
         except Exception as e:
             log("  %s 取数失败: %s" % (p["sym"], str(e)[:60]), fh)
             continue
-        p["cur"] = m["cur"]
         p["atr"] = m["atr"]
-        if p["dir"] == "L":
-            p["ext"] = max(p.get("ext", p["entry"]), m["cur"])
-            p["sl"] = max(p["sl"], p["ext"] - M_TRAIL * m["atr"])
-            hit = m["cur"] <= p["sl"]
-            rev = m["cur"] < m["ll"]
-        else:
-            p["ext"] = min(p.get("ext", p["entry"]), m["cur"])
-            p["sl"] = min(p["sl"], p["ext"] + M_TRAIL * m["atr"])
-            hit = m["cur"] >= p["sl"]
-            rev = m["cur"] > m["hh"]
-        if hit or rev:
-            pnl = (m["cur"] - p["entry"]) * p["qty"] * (1 if p["dir"] == "L" else -1)
+        start_ts = p.get("last_bar_ts") or p.get("entry_ts") or 0
+        hit = None
+        for b in b1:
+            if b["t"] <= start_ts:
+                continue
+            if b["t"] + 3600 * 1000 > now_ms:
+                break  # 未收盘的 bar 不参与
+            if p["dir"] == "L":
+                if b["l"] <= p["sl"]:
+                    hit = ("移动止损", b["o"] if b["o"] < p["sl"] else p["sl"])
+                    break
+                p["ext"] = max(p.get("ext", p["entry"]), b["c"])
+                p["sl"] = max(p["sl"], p["ext"] - M_TRAIL * m["atr"])
+            else:
+                if b["h"] >= p["sl"]:
+                    hit = ("移动止损", b["o"] if b["o"] > p["sl"] else p["sl"])
+                    break
+                p["ext"] = min(p.get("ext", p["entry"]), b["c"])
+                p["sl"] = min(p["sl"], p["ext"] + M_TRAIL * m["atr"])
+            p["last_bar_ts"] = b["t"]
+        if not hit:
+            p["cur"] = m["cur"]
+            if (p["dir"] == "L" and m["cur"] < m["ll"]) or (p["dir"] == "S" and m["cur"] > m["hh"]):
+                hit = ("反向信号", m["cur"])
+        if hit:
+            why, px = hit
+            pnl = (px - p["entry"]) * p["qty"] * (1 if p["dir"] == "L" else -1)
             st["cash"] = st.get("cash", init) + pnl
-            reason = "移动止损" if hit else "反向信号"
             st["closed"].append({
                 "sym": p["sym"], "dir": p["dir"], "entry": p["entry"],
-                "exit": m["cur"], "qty": p["qty"], "pnl": round(pnl, 2),
+                "exit": px, "qty": p["qty"], "pnl": round(pnl, 2),
                 "r": round(pnl / p["risk"], 2) if p.get("risk") else 0,
-                "open": p.get("date"), "close": now_str(), "reason": reason})
+                "open": p.get("date"), "close": now_str(), "reason": why})
             st["positions"].remove(p)
             log("  平仓 %s %s %.4f → %.4f 盈亏 %+.2fU（%s）"
                 % (p["sym"], "多" if p["dir"] == "L" else "空",
-                   p["entry"], m["cur"], pnl, reason), fh)
+                   p["entry"], px, pnl, why), fh)
         else:
             log("  持有 %s %s 现价 %.4f 止损 %.4f 浮盈 %+.2fU"
                 % (p["sym"], "多" if p["dir"] == "L" else "空", m["cur"], p["sl"],
@@ -225,7 +252,7 @@ def run_profile(prof):
             pos = {"sym": sym, "dir": sig, "entry": m["cur"], "sl": stop, "ext": m["cur"],
                    "atr": m["atr"], "qty": round(qty, 8), "notional": round(notional, 2),
                    "margin": round(margin, 2), "risk": round(risk, 2), "lev": prof["lev"],
-                   "date": now_str()}
+                   "date": now_str(), "entry_ts": now_ms, "last_bar_ts": now_ms}
             st["positions"].append(pos)
             log("  开仓 %s %s 入场 %.4f 止损 %.4f（%.2f%%）名义 %.2fU 风险 %.2fU"
                 % (sym, "多" if sig == "L" else "空", m["cur"], stop, dist * 100, notional, risk), fh)
