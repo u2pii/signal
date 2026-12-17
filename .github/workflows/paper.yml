@@ -1,0 +1,56 @@
+name: paper-4h
+
+on:
+  schedule:
+    # 每 4 小时（UTC 06 分）→ 北京 08:06 / 12:06 / 16:06 / 20:06 / 00:06 / 04:06
+    - cron: "6 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: paper-4h
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 模拟仓更新（Donchian / 双线 / 美股AI）
+        env:
+          PAPER_BASE: ${{ github.workspace }}
+        run: |
+          python tools/paper.py
+          python tools/paper_shuang.py
+          python tools/paper_us.py
+
+      - name: Commit paper state
+        run: |
+          git config user.name "signal-bot"
+          git config user.email "signal-bot@users.noreply.github.com"
+          git add paper_state.json paper_aggr_state.json paper_shuang_state.json paper_shuang_aggr_state.json paper_us_state.json paper_us_aggr_state.json || true
+          if git diff --staged --quiet; then
+            echo "no change"
+          else
+            git commit -m "chore: paper state"
+            for i in 1 2 3 4; do
+              if git push; then echo "pushed"; break; fi
+              echo "push 失败，第 $i 次重试"
+              git pull --rebase --autostash || true
+              sleep 4
+            done
+          fi
+
+      - name: Trigger pages deploy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run pages.yml --repo ${{ github.repository }} || true
