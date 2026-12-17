@@ -32,6 +32,7 @@ jobs:
 
       - name: 实盘执行（Donchian 稳健 2%）
         env:
+          PAPER_BASE: ${{ github.workspace }}
           BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
           BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
           BINANCE_TESTNET_KEY: ${{ secrets.BINANCE_TESTNET_KEY }}
