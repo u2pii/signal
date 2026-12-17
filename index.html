@@ -2282,7 +2282,13 @@ function usHTML() {
 
 /* ============ 模拟仓（纸面交易） ============ */
 
-let PAPER = null, PAPER_AT = 0, PAPER_LOADING = false;
+let PAPER = null, PAPER_AT = 0, PAPER_LOADING = false, PAPER_TAB = "don";
+
+const PAPER_GROUPS = [
+  { k: "don", t: "Donchian 20", sub: "币 · 日线" },
+  { k: "shuang", t: "双线", sub: "币 · 4h · 逆势" },
+  { k: "us", t: "美股 AI", sub: "财报判断" }
+];
 
 async function loadPaper(force) {
   const now = Date.now();
@@ -2294,9 +2300,17 @@ async function loadPaper(force) {
       return await r.json();
     } catch (e) { return null; }
   }
-  const a = await one("paper_state.json");
-  const b = await one("paper_aggr_state.json");
-  if (a || b) { PAPER = { main: a, aggr: b }; PAPER_AT = now; }
+  const keys = [["main", "paper_state.json"], ["aggr", "paper_aggr_state.json"],
+                ["shuang", "paper_shuang_state.json"], ["shuang_aggr", "paper_shuang_aggr_state.json"],
+                ["us", "paper_us_state.json"], ["us_aggr", "paper_us_aggr_state.json"]];
+  const out = {};
+  let any = false;
+  for (const [k, f] of keys) {
+    const d = await one(f);
+    out[k] = d;
+    if (d) any = true;
+  }
+  if (any) { PAPER = out; PAPER_AT = now; }
   return PAPER;
 }
 
@@ -2314,8 +2328,18 @@ async function renderPaper(force) {
   box.innerHTML = paperHTML();
 }
 
-function paperAccHTML(label, d, isAggr) {
-  if (!d) return '';
+function setPaperTab(k) {
+  PAPER_TAB = k;
+  const box = $("out");
+  if (box && PAPER) box.innerHTML = paperHTML();
+}
+
+function paperAccHTML(label, d, isAggr, strat) {
+  if (!d) {
+    return '<div class="bigcard" style="margin-bottom:10px">' +
+      '<div class="bchead"><span>' + label + '</span></div>' +
+      '<div class="empty" style="padding:16px 0">暂无数据</div></div>';
+  }
   let h = '';
   const init = d.init_equity || 0;
   const cash = d.cash || 0;
@@ -2326,24 +2350,25 @@ function paperAccHTML(label, d, isAggr) {
   });
   const eq = cash + unreal;
   const retire = d.finished ? ' <span style="font-size:11px;color:var(--amber2)">已结束</span>' : '';
+  const riskTxt = isAggr ? "20% 风险 · 10x · 翻倍停/腰斩停" : "2% 风险 · 3x";
+  const desc = strat === "don" ? "Donchian 20 日线 · " + riskTxt
+    : strat === "shuang" ? "双线 4h 逆势 · 3R 止盈 · " + riskTxt
+    : "财报 AI 决策 · 1.5 ATR 止损 · " + riskTxt;
 
   h += '<div class="bigcard" style="margin-bottom:10px;border-color:' +
        (isAggr ? "var(--dnbd)" : "var(--upbd)") + '">' +
     '<div class="bchead"><span>' + label + retire + '</span>' +
     '<span style="font-size:11px;color:var(--dim)">' + (d.updated || '') + '</span></div>' +
-    '<div style="font-size:28px;font-weight:800;color:var(--fg3);line-height:1.2">' +
-    eq.toFixed(2) + ' <span style="font-size:14px;font-weight:600">U</span></div>' +
+    '<div style="font-size:26px;font-weight:800;color:var(--fg3);line-height:1.2">' +
+    eq.toFixed(2) + ' <span style="font-size:13px;font-weight:600">U</span></div>' +
     '<div class="aline" style="font-size:12px;margin-top:8px">' +
     '初始 <b>' + init.toFixed(2) + 'U</b>' +
     '　已实现 <b style="color:' + (cash >= init ? "var(--up)" : "var(--dn)") + '">' +
     (cash - init >= 0 ? "+" : "") + (cash - init).toFixed(2) + 'U</b>' +
     '　浮动 <b style="color:' + (unreal >= 0 ? "var(--up)" : "var(--dn)") + '">' +
     (unreal >= 0 ? "+" : "") + unreal.toFixed(2) + 'U</b></div>' +
-    '<div class="aline" style="font-size:11px;color:var(--dim);margin-top:6px">' +
-    (isAggr
-      ? 'Donchian 20 · 单笔 20% 风险 · 10x · 翻倍就停 / 腰斩出局<br>'
-      : 'Donchian 20 · 单笔 2% 风险 · 3x · 1.5 ATR 止损 · 3 ATR 移动<br>') +
-    '纸面交易，不碰真钱。每天 08:35 自动更新。</div>' +
+    '<div class="aline" style="font-size:11px;color:var(--dim);margin-top:5px">' +
+    desc + '<br>纸面交易，不碰真钱。</div>' +
     (d.finish_reason ? '<div class="aline" style="font-size:11.5px;color:var(--amber2);margin-top:5px">' +
       d.finish_reason + '</div>' : '') +
     '</div>';
@@ -2371,6 +2396,7 @@ function paperAccHTML(label, d, isAggr) {
         '<div class="aline" style="font-size:12px">' +
         '止损 <b style="color:var(--dn3)">' + p.sl + '</b>　数量 <b>' + p.qty + '</b>　' +
         '名义 <b>' + p.notional + 'U</b> ｜ 风险 ' + (p.risk || '?') + 'U</div>' +
+        (p.why ? '<div class="aline" style="font-size:11px;color:var(--dim)">' + p.why + '</div>' : '') +
         '<div class="aline" style="font-size:11px;color:var(--dim)">开仓 ' + (p.date || '') + '</div>' +
         '</div>';
     });
@@ -2399,13 +2425,24 @@ function paperAccHTML(label, d, isAggr) {
 
 function paperHTML() {
   let h = '<h3>模拟仓 · 纸面交易</h3>';
-  if (!PAPER || (!PAPER.main && !PAPER.aggr)) {
+  if (!PAPER) {
     return h + '<div class="empty"><b>还没有模拟仓数据</b>每天 08:35 自动更新一次。' +
       '</div><div class="acts"><a onclick="renderPaper(true)">🔄 重新拉</a></div>';
   }
   h += '<div class="acts" style="margin-bottom:10px"><a onclick="renderPaper(true)">🔄 刷新</a></div>';
-  h += paperAccHTML("稳健 · 目标不限", PAPER.main, false);
-  h += paperAccHTML("激进 · 目标翻倍", PAPER.aggr, true);
+
+  h += '<div class="tabs" style="gap:6px;margin-bottom:12px">';
+  PAPER_GROUPS.forEach(function (g) {
+    h += '<button class="' + (PAPER_TAB === g.k ? "on" : "") +
+      '" onclick="setPaperTab(\'' + g.k + '\')" style="font-size:12px;padding:8px 2px">' +
+      g.t + '<small>' + g.sub + '</small></button>';
+  });
+  h += '</div>';
+
+  const d1 = PAPER[PAPER_TAB === "don" ? "main" : (PAPER_TAB === "shuang" ? "shuang" : "us")];
+  const d2 = PAPER[PAPER_TAB === "don" ? "aggr" : (PAPER_TAB === "shuang" ? "shuang_aggr" : "us_aggr")];
+  h += paperAccHTML("稳健", d1, false, PAPER_TAB);
+  h += paperAccHTML("激进", d2, true, PAPER_TAB);
   return h;
 }
 
