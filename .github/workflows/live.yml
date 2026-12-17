@@ -1,0 +1,60 @@
+name: live-exec
+
+on:
+  schedule:
+    # 每 4 小时（UTC 12 分）→ 北京 08:12 / 12:12 / 16:12 / 20:12 / 00:12 / 04:12
+    # 定时默认 dry（只看会做什么）。真要下单：手动 workflow_dispatch 选 testnet / live
+    - cron: "12 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry / testnet / live"
+        default: "dry"
+        required: true
+
+concurrency:
+  group: live-exec
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 实盘执行（Donchian 稳健 2%）
+        env:
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+          BINANCE_TESTNET_KEY: ${{ secrets.BINANCE_TESTNET_KEY }}
+          BINANCE_TESTNET_SECRET: ${{ secrets.BINANCE_TESTNET_SECRET }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then MODE="dry"; fi
+          echo "mode=$MODE"
+          python tools/live.py --mode "$MODE"
+
+      - name: Commit live state
+        run: |
+          git config user.name "signal-bot"
+          git config user.email "signal-bot@users.noreply.github.com"
+          git add live_state.json live_testnet_state.json live_dry_state.json || true
+          if git diff --staged --quiet; then
+            echo "no change"
+          else
+            git commit -m "chore: live state"
+            for i in 1 2 3 4; do
+              if git push; then echo "pushed"; break; fi
+              echo "push 失败，第 $i 次重试"
+              git pull --rebase --autostash || true
+              sleep 4
+            done
+          fi
