@@ -13,7 +13,9 @@ import urllib.parse
 import urllib.request
 
 FAPI = "https://fapi.binance.com"
-TESTNET = "https://testnet.binancefuture.com"
+# 官方文档（2026-12）：合约演示（testnet）地址改成了 demo-fapi
+TESTNET = "https://demo-fapi.binance.com"
+TESTNET_OLD = "https://testnet.binancefuture.com"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 
 
