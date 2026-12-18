@@ -166,8 +166,10 @@ def main():
     for i, a in enumerate(sys.argv):
         if a == "--mode" and i + 1 < len(sys.argv):
             mode = sys.argv[i + 1]
+    if mode == "demo":
+        mode = "testnet"
     if mode not in ("dry", "testnet", "live"):
-        print("mode 只能是 dry / testnet / live")
+        print("mode 只能是 dry / testnet(demo) / live")
         return
     path = os.path.join(BASE, STATE_FILES[mode])
     fh = open(os.path.join(LOGDIR, "live_%s_%s.log"
