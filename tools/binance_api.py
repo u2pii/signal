@@ -11,6 +11,15 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from decimal import Decimal
+
+
+def _d(x):
+    """把数字变成不带科学计数法的字符串（0.0013、45000.0）"""
+    try:
+        return format(Decimal(str(x)).normalize(), "f")
+    except Exception:
+        return str(x)
 
 FAPI = "https://fapi.binance.com"
 # 官方文档（2026-12）：合约演示（testnet）地址改成了 demo-fapi
@@ -104,23 +113,50 @@ class BinanceFutures:
             raise
 
     # ---------- 下单 ----------
-    def market_order(self, symbol, side, quantity):
-        return self.signed("POST", "/fapi/v1/order", symbol=symbol, side=side,
-                           type="MARKET", quantity=quantity)
-
-    def stop_market(self, symbol, side, stop_price, close_position=True):
-        p = dict(symbol=symbol, side=side, type="STOP_MARKET",
-                 stopPrice=stop_price, workingType="MARK_PRICE")
-        if close_position:
-            p["closePosition"] = "true"
+    def market_order(self, symbol, side, quantity, reduce_only=False):
+        p = dict(symbol=symbol, side=side, type="MARKET", quantity=_d(quantity))
+        if reduce_only:
+            p["reduceOnly"] = "true"
         return self.signed("POST", "/fapi/v1/order", **p)
 
-    def take_profit_market(self, symbol, side, stop_price, close_position=True):
-        p = dict(symbol=symbol, side=side, type="TAKE_PROFIT_MARKET",
-                 stopPrice=stop_price, workingType="MARK_PRICE")
-        if close_position:
-            p["closePosition"] = "true"
-        return self.signed("POST", "/fapi/v1/order", **p)
+    # 2025-12 起，条件单必须走 Algo Order 接口（/fapi/v1/algoOrder）
+    # 参数：algoType=CONDITIONAL，triggerPrice（不是 stopPrice），
+    # 不支持 closePosition → 用 quantity + reduceOnly
+    def algo_order(self, symbol, side, order_type, trigger_price, quantity,
+                   reduce_only=True, position_side="BOTH",
+                   working_type="MARK_PRICE", client_algo_id=None):
+        p = dict(symbol=symbol, side=side, type=order_type, algoType="CONDITIONAL",
+                 triggerPrice=_d(trigger_price), quantity=_d(quantity),
+                 reduceOnly="true" if reduce_only else "false",
+                 positionSide=position_side, workingType=working_type)
+        if client_algo_id:
+            p["clientAlgoId"] = client_algo_id[:36]
+        return self.signed("POST", "/fapi/v1/algoOrder", **p)
+
+    def stop_market(self, symbol, side, stop_price, quantity, reduce_only=True,
+                    position_side="BOTH", working_type="MARK_PRICE"):
+        return self.algo_order(symbol, side, "STOP_MARKET", stop_price, quantity,
+                               reduce_only=reduce_only, position_side=position_side,
+                               working_type=working_type)
+
+    def take_profit_market(self, symbol, side, stop_price, quantity, reduce_only=True,
+                           position_side="BOTH", working_type="MARK_PRICE"):
+        return self.algo_order(symbol, side, "TAKE_PROFIT_MARKET", stop_price, quantity,
+                               reduce_only=reduce_only, position_side=position_side,
+                               working_type=working_type)
+
+    def algo_orders(self, symbol=None):
+        p = {"symbol": symbol} if symbol else {}
+        d = self.signed("GET", "/fapi/v1/openAlgoOrders", **p)
+        if isinstance(d, dict):
+            return d.get("orders") or []
+        return d or []
+
+    def cancel_algo(self, symbol, algo_id):
+        return self.signed("DELETE", "/fapi/v1/algoOrder", symbol=symbol, algoId=algo_id)
+
+    def position_mode(self):
+        return self.signed("GET", "/fapi/v1/positionSide/dual")
 
     def cancel_order(self, symbol, order_id):
         return self.signed("DELETE", "/fapi/v1/order", symbol=symbol, orderId=order_id)
