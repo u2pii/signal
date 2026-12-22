@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """抓美股行情，生成 stocks.json 给网页用。
 
-数据源 nasdaq.com 的公开接口（Actions 的机器能直连，比手机直连稳）。
+数据源：Yahoo Finance chart 接口（Actions 的机器能直连，比 Nasdaq 稳）。
 每 2 小时跑一次，跟 funding.json 同一个节奏。
 """
 import json
@@ -16,6 +16,7 @@ UA = {
                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/json",
 }
+BASE = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=1y&interval=1d"
 
 # (代码, 中文名, 资产类别)
 LIST = [
@@ -39,41 +40,40 @@ def get(url, timeout=25):
         return json.loads(r.read())
 
 
-def num(s):
-    if s is None:
-        return None
+def fnum(x):
     try:
-        return float(str(s).replace("$", "").replace(",", "").replace("%", "").strip())
+        v = float(x)
+        return v
     except Exception:
         return None
 
 
-def quote(sym, cls):
-    d = get("https://api.nasdaq.com/api/quote/%s/info?assetclass=%s" % (sym, cls))
-    p = (d.get("data") or {}).get("primaryData") or {}
-    return {
-        "px": num(p.get("lastSalePrice")),
-        "chg": num(p.get("percentageChange")),
-        "net": num(p.get("netChange")),
-        "vol": num(p.get("volume")),
-    }
-
-
-def history(sym, cls, days=300):
-    end = datetime.now()
-    start = end - timedelta(days=days * 2)
-    u = ("https://api.nasdaq.com/api/quote/%s/historical?assetclass=%s"
-         "&fromdate=%s&todate=%s&limit=400"
-         % (sym, cls, start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")))
-    d = get(u)
-    rows = ((d.get("data") or {}).get("tradesTable") or {}).get("rows") or []
+def bars(sym):
+    d = get(BASE % sym)
+    res = (d.get("chart") or {}).get("result") or []
+    if not res:
+        raise RuntimeError("no result")
+    r0 = res[0]
+    meta = r0.get("meta") or {}
+    ts = r0.get("timestamp") or []
+    q = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+    hs = q.get("high") or []
+    ls = q.get("low") or []
+    cs = q.get("close") or []
     out = []
-    for r in rows:
-        c = num(r.get("close"))
-        if c and c > 0:
-            out.append({"h": num(r.get("high")) or c, "l": num(r.get("low")) or c, "c": c})
-    out.reverse()
-    return out
+    for i in range(len(ts)):
+        c = fnum(cs[i]) if i < len(cs) else None
+        if c is None:
+            continue
+        h = fnum(hs[i]) if i < len(hs) else None
+        l = fnum(ls[i]) if i < len(ls) else None
+        out.append({"h": h if h is not None else c,
+                    "l": l if l is not None else c, "c": c})
+    px = fnum(meta.get("regularMarketPrice")) or (out[-1]["c"] if out else None)
+    chg = None
+    if len(out) >= 2:
+        chg = (out[-1]["c"] / out[-2]["c"] - 1) * 100
+    return out, px, chg
 
 
 def stats(bars):
@@ -105,21 +105,20 @@ def main():
     items = []
     for sym, name, cls in LIST:
         try:
-            q = quote(sym, cls)
-            st = stats(history(sym, cls)) or {}
-            px = q.get("px") or st.get("px")
+            b, qpx, chg = bars(sym)
+            st = stats(b) or {}
+            px = qpx or st.get("px")
             if not px:
                 print("跳过", sym, "没价格")
                 continue
             it = {"s": sym, "n": name, "px": round(px, 2),
-                  "chg": q.get("chg"),
+                  "chg": round(chg, 2) if chg is not None else None,
                   "ma20": st.get("ma20"), "ma60": st.get("ma60"),
                   "atr": st.get("atr"), "hi": st.get("hi"), "lo": st.get("lo"),
                   "from_hi": st.get("from_hi"), "from_lo": st.get("from_lo")}
             items.append(it)
             print("%-6s %8.2f  %+6.2f%%  MA20 %8s  ATR %4s%%  距高 %s%%"
-                  % (sym, it["px"], it["chg"] or 0,
-                     it["ma20"], it["atr"], it["from_hi"]))
+                  % (sym, it["px"], it["chg"] or 0, it["ma20"], it["atr"], it["from_hi"]))
         except Exception as e:
             print("失败", sym, str(e)[:80])
 
