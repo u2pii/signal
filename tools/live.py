@@ -161,6 +161,60 @@ def exchange_positions(client):
     return out
 
 
+def selftest(client, specs, fh):
+    """真实下单链路自测：开仓 → 挂止损 → 查挂单 → 平仓 → 撤单"""
+    log("=== 自测：真实下单链路 ===", fh)
+    sym = "BTCUSDT"
+    sp = specs.get(sym)
+    if not sp:
+        log("  没有 BTCUSDT 规格，放弃", fh)
+        return
+    price = client.ticker_price(sym)
+    qty = floor_step(max(sp["minNotional"] * 1.2, sp.get("minQty", 0) * price) / price, sp["step"])
+    if qty < sp.get("minQty", 0):
+        qty = sp["minQty"]
+    log("  BTCUSDT 价 %.2f  minNotional %.1f  qty %s  名义 %.2fU"
+        % (price, sp["minNotional"], qty, qty * price), fh)
+
+    client.set_leverage(sym, LEV)
+    o = client.market_order(sym, "BUY", qty)
+    log("  ① 市价开多: orderId=%s status=%s" % (o.get("orderId"), o.get("status")), fh)
+    time.sleep(1.5)
+
+    pos = [p for p in client.position_risk(sym) if abs(float(p.get("positionAmt", 0) or 0)) > 0]
+    amt = abs(float(pos[0]["positionAmt"])) if pos else 0
+    entry = float(pos[0].get("entryPrice", 0) or 0) if pos else price
+    log("  ② 持仓核对: amt=%s entry=%.2f" % (amt, entry), fh)
+
+    stop = round_tick(entry * 0.95, sp["tick"])
+    stop_qty = amt or qty
+    so = client.stop_market(sym, "SELL", stop, stop_qty)
+    algo_id = so.get("algoId") or so.get("orderId")
+    log("  ③ 挂止损 STOP_MARKET @ %.2f: algoId=%s" % (stop, algo_id), fh)
+    time.sleep(1)
+
+    oo = client.algo_orders(sym)
+    log("  ④ 当前条件单 %d 个: %s"
+        % (len(oo), [(x.get("type"), x.get("triggerPrice"), x.get("quantity")) for x in oo]), fh)
+
+    cm = client.market_order(sym, "SELL", stop_qty, reduce_only=True)
+    log("  ⑤ 平仓: orderId=%s status=%s" % (cm.get("orderId"), cm.get("status")), fh)
+    time.sleep(1.5)
+
+    try:
+        client.cancel_algo(sym, algo_id)
+        log("  ⑥ 撤掉止损条件单", fh)
+    except APIError as e:
+        log("  ⑥ 撤单: %s" % e.msg[:80], fh)
+
+    pos2 = [p for p in client.position_risk(sym) if abs(float(p.get("positionAmt", 0) or 0)) > 0]
+    try:
+        bal = client.balance()
+        log("  ⑦ 结束核对: 持仓数=%d  钱包 %.2fU" % (len(pos2), bal["wallet"]), fh)
+    except APIError:
+        log("  ⑦ 结束核对: 持仓数=%d" % len(pos2), fh)
+
+
 def main():
     mode = "dry"
     for i, a in enumerate(sys.argv):
@@ -188,6 +242,19 @@ def main():
 
     st = load_state(path)
     specs = load_specs(client, mode)
+
+    if "--selftest" in sys.argv:
+        if client is None:
+            log("  selftest 需要 testnet 或 live", fh)
+        else:
+            try:
+                selftest(client, specs, fh)
+            except APIError as e:
+                log("  自测失败: %s" % e, fh)
+            except Exception as e:
+                log("  自测异常: %s" % str(e)[:200], fh)
+        fh.close()
+        return
 
     # 资金
     if client is not None:
@@ -248,13 +315,13 @@ def main():
             if client is not None:
                 if p.get("stop_order_id"):
                     try:
-                        client.cancel_order(sym, p["stop_order_id"])
+                        client.cancel_algo(sym, p["stop_order_id"])
                     except APIError as e:
                         log("  撤旧止损失败 %s: %s" % (sym, e.msg[:60]), fh)
                 side = "SELL" if p["dir"] == "L" else "BUY"
                 try:
-                    o = client.stop_market(sym, side, new_sl, close_position=True)
-                    p["stop_order_id"] = o.get("orderId")
+                    o = client.stop_market(sym, side, new_sl, p["qty"])
+                    p["stop_order_id"] = o.get("algoId") or o.get("orderId")
                     log("  抬高止损 %s → %.4f（新条件单 %s）" % (sym, new_sl, p["stop_order_id"]), fh)
                 except APIError as e:
                     log("  挂新止损失败 %s: %s" % (sym, e.msg[:80]), fh)
@@ -314,8 +381,8 @@ def main():
                 stop = entry - K_SL * m["atr"] if sig == "L" else entry + K_SL * m["atr"]
                 stop = round_tick(stop, sp["tick"])
                 sside = "SELL" if sig == "L" else "BUY"
-                so = client.stop_market(sym, sside, stop, close_position=True)
-                stop_id = so.get("orderId")
+                so = client.stop_market(sym, sside, stop, qty)
+                stop_id = so.get("algoId") or so.get("orderId")
                 log("  ★ 实盘开仓 %s %s qty=%s 成交≈%.4f 止损 %.4f 条件单 %s"
                     % (sym, "多" if sig == "L" else "空", qty, entry, stop, stop_id), fh)
             except APIError as e:
