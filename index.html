@@ -2287,7 +2287,8 @@ let PAPER = null, PAPER_AT = 0, PAPER_LOADING = false, PAPER_TAB = "don";
 const PAPER_GROUPS = [
   { k: "don", t: "Donchian 20", sub: "币 · 日线" },
   { k: "shuang", t: "双线", sub: "币 · 4h · 逆势" },
-  { k: "us", t: "美股 AI", sub: "财报判断" }
+  { k: "us", t: "美股 AI", sub: "财报判断" },
+  { k: "spot", t: "现货", sub: "币 · 只做多" }
 ];
 
 async function loadPaper(force) {
@@ -2302,7 +2303,8 @@ async function loadPaper(force) {
   }
   const keys = [["main", "paper_state.json"], ["aggr", "paper_aggr_state.json"],
                 ["shuang", "paper_shuang_state.json"], ["shuang_aggr", "paper_shuang_aggr_state.json"],
-                ["us", "paper_us_state.json"], ["us_aggr", "paper_us_aggr_state.json"]];
+                ["us", "paper_us_state.json"], ["us_aggr", "paper_us_aggr_state.json"],
+                ["spot", "paper_spot_state.json"], ["spot_aggr", "paper_spot_aggr_state.json"]];
   const out = {};
   let any = false;
   for (const [k, f] of keys) {
@@ -2350,9 +2352,12 @@ function paperAccHTML(label, d, isAggr, strat) {
   });
   const eq = cash + unreal;
   const retire = d.finished ? ' <span style="font-size:11px;color:var(--amber2)">已结束</span>' : '';
-  const riskTxt = isAggr ? "20% 风险 · 10x · 翻倍停/腰斩停" : "2% 风险 · 3x";
+  const riskTxt = strat === "spot"
+    ? (isAggr ? "20% 风险 · 无杠杆 · 翻倍停/腰斩停" : "2% 风险 · 无杠杆")
+    : (isAggr ? "20% 风险 · 10x · 翻倍停/腰斩停" : "2% 风险 · 3x");
   const desc = strat === "don" ? "Donchian 20 日线 · " + riskTxt
     : strat === "shuang" ? "双线 4h 逆势 · 3R 止盈 · " + riskTxt
+    : strat === "spot" ? "现货 Donchian 20 只做多 · " + riskTxt
     : "财报 AI 决策 · 1.5 ATR 止损 · " + riskTxt;
 
   h += '<div class="bigcard" style="margin-bottom:10px;border-color:' +
@@ -2439,8 +2444,8 @@ function paperHTML() {
   });
   h += '</div>';
 
-  const d1 = PAPER[PAPER_TAB === "don" ? "main" : (PAPER_TAB === "shuang" ? "shuang" : "us")];
-  const d2 = PAPER[PAPER_TAB === "don" ? "aggr" : (PAPER_TAB === "shuang" ? "shuang_aggr" : "us_aggr")];
+  const d1 = PAPER[PAPER_TAB === "don" ? "main" : (PAPER_TAB === "shuang" ? "shuang" : (PAPER_TAB === "spot" ? "spot" : "us"))];
+  const d2 = PAPER[PAPER_TAB === "don" ? "aggr" : (PAPER_TAB === "shuang" ? "shuang_aggr" : (PAPER_TAB === "spot" ? "spot_aggr" : "us_aggr"))];
   h += paperAccHTML("稳健", d1, false, PAPER_TAB);
   h += paperAccHTML("激进", d2, true, PAPER_TAB);
   return h;
