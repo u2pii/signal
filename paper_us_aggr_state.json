@@ -4,11 +4,11 @@
  "positions": [],
  "closed": [],
  "created": "2026-12-18 02:59",
- "last_decision_ts": 1797966085752,
+ "last_decision_ts": 1798005959853,
  "profile": "us_aggr",
  "risk_pct": 0.2,
  "lev": 10,
  "target": 2.0,
  "fail": 0.5,
- "updated": "2026-12-23 08:25"
+ "updated": "2026-12-23 14:06"
 }
