@@ -4,12 +4,12 @@
  "positions": [],
  "closed": [],
  "created": "2026-12-18 02:58",
- "last_scan_ts": 1798223961454,
+ "last_scan_ts": 1798242761748,
  "profile": "shuang_main",
  "risk_pct": 0.02,
  "lev": 3,
  "target": null,
  "fail": null,
  "filter": "counter_only",
- "updated": "2026-12-26 02:40"
+ "updated": "2026-12-26 07:53"
 }
